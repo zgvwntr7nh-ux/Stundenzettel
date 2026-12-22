@@ -136,7 +136,12 @@
   .chip[aria-pressed="true"] { background: var(--pen-soft); border-color: transparent; color: var(--pen-strong); }
   .date-input { height: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 1rem; min-width: 0; max-width: 100%; }
 
+  .kind { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; }
+  .kind button { height: 44px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-weight: 600; }
+  .kind button[aria-pressed="true"] { background: var(--pen-soft); color: var(--pen-strong); }
+
   .times { border: 1px solid var(--line); border-radius: 14px; }
+  .times.vacation .duration { border-top: 0; }
   .time { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 14px; min-width: 0; }
   .time + .time { border-top: 1px solid var(--line); }
   .stepper { display: flex; align-items: center; gap: 2px; flex: none; }
@@ -156,6 +161,7 @@
   .actions { display: flex; gap: 10px; }
   .btn { height: 52px; border-radius: 14px; border: 0; padding: 0 18px; font-weight: 600; font-size: 1.02rem; }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .actions .btn { padding: 0 10px; white-space: nowrap; }
   .btn-pen { flex: 1; background: var(--pen); color: var(--on-pen); }
   .btn-ink { width: 100%; background: var(--ink); color: var(--paper); }
   .btn-quiet { background: transparent; border: 1px solid var(--line); color: var(--danger); }
@@ -251,7 +257,11 @@
           <input type="date" class="date-input" id="date" aria-label="Datum">
         </div>
       </div>
-      <div class="times">
+      <div class="kind" role="group" aria-label="Art des Eintrags">
+        <button type="button" id="kindWork" aria-pressed="true">Arbeit</button>
+        <button type="button" id="kindVac" aria-pressed="false">Urlaub</button>
+      </div>
+      <div class="times" id="times">
         <div class="time">
           <label class="eyebrow" for="start">Beginn</label>
           <div class="stepper">
@@ -303,7 +313,7 @@
       <details class="fold" id="importFold">
         <summary>Aus Notizen übernehmen</summary>
         <div class="fold-body">
-          <p class="fine">Kopiere deine Notizen hier hinein, eine Schicht pro Zeile, zum Beispiel „14.10. 15:30-18:00“. Die Stunden werden automatisch berechnet.</p>
+          <p class="fine">Kopiere deine Notizen hier hinein, eine Schicht pro Zeile, zum Beispiel „14.10. 15:30-18:00“ oder „16.10. Urlaub“. Die Stunden werden automatisch berechnet.</p>
           <textarea id="notes" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Notizen" placeholder="1.10. 15:30-18:00&#10;6.10. 15:15 - 17:45"></textarea>
           <button type="button" class="btn-line" id="parse">Einträge erkennen</button>
           <ul class="results" id="results"></ul>
@@ -353,10 +363,24 @@
   const isTime = t => typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
   const toMin = t => isTime(t) ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3)) : NaN;
   const fromMin = n => `${pad(Math.floor(n / 60))}:${pad(n % 60)}`;
-  const durMin = e => toMin(e.ende) - toMin(e.beginn);
+  const VACATION_MIN = 120; // ein Urlaubstag zählt 2 Stunden
+  const durMin = e => e.urlaub ? VACATION_MIN : toMin(e.ende) - toMin(e.beginn);
+  const timeText = e => e.urlaub ? "Urlaub" : `${e.beginn} – ${e.ende}`;
+  const sameEntry = (a, b) => a.urlaub || b.urlaub ? !!a.urlaub === !!b.urlaub : a.beginn === b.beginn && a.ende === b.ende;
+  const cleanEntry = v => {
+    if (!v) return null;
+    if (v.urlaub === true) return { urlaub: true };
+    return isTime(v.beginn) && isTime(v.ende) && toMin(v.ende) > toMin(v.beginn) ? { beginn: v.beginn, ende: v.ende } : null;
+  };
   const fmtHours = min => hoursFmt.format(Math.round(min / 60 * 100) / 100);
   const hoursLabel = min => min === 60 ? "1 Stunde" : `${fmtHours(min)} Stunden`;
-  const shiftsLabel = n => `${n} ${n === 1 ? "Schicht" : "Schichten"}`;
+  const countLabel = items => {
+    const vac = items.filter(([, e]) => e.urlaub).length, work = items.length - vac;
+    const parts = [];
+    if (work) parts.push(`${work} ${work === 1 ? "Schicht" : "Schichten"}`);
+    if (vac) parts.push(`${vac} ${vac === 1 ? "Urlaubstag" : "Urlaubstage"}`);
+    return parts.join(", ");
+  };
   const longDate = s => {
     const dt = dateOf(s);
     const year = dt.getFullYear() !== new Date().getFullYear() ? ` ${dt.getFullYear()}` : "";
@@ -406,7 +430,7 @@
       if (e) {
         const min = durMin(e);
         total += min;
-        R.text(`${e.beginn} – ${e.ende}`, (x2 + x3) / 2, base, L.bodySize, false, "center");
+        R.text(timeText(e), (x2 + x3) / 2, base, L.bodySize, false, "center");
         R.text(fmtHours(min), (x3 + x4) / 2, base, L.bodySize, false, "center");
       }
     }
@@ -557,7 +581,7 @@
     return {
       watchEntries: next => { subs.entries.add(next); setTimeout(() => next(Object.entries(data.schichten)), 0); },
       watchSettings: next => { subs.settings.add(next); setTimeout(() => next(data.einstellungen), 0); },
-      saveEntry: async (date, beginn, ende) => { const n = copy(); n.schichten[date] = { datum: date, beginn, ende, geaendert: new Date().toISOString() }; commit(n); },
+      saveEntry: async (date, entry) => { const n = copy(); n.schichten[date] = Object.assign({ datum: date }, entry, { geaendert: new Date().toISOString() }); commit(n); },
       deleteEntry: async date => { const n = copy(); delete n.schichten[date]; commit(n); },
       saveSettings: async patch => { const n = copy(); n.einstellungen = Object.assign({}, n.einstellungen, patch); commit(n); },
     };
@@ -570,7 +594,7 @@
   const el = {
     who: $("who"), prev: $("prev"), next: $("next"), monthLabel: $("monthLabel"), banner: $("banner"),
     entryTitle: $("entryTitle"), dateText: $("dateText"), today: $("today"), yesterday: $("yesterday"), date: $("date"),
-    start: $("start"), end: $("end"), duration: $("duration"), save: $("save"), del: $("del"), formMsg: $("formMsg"),
+    kindWork: $("kindWork"), kindVac: $("kindVac"), times: $("times"), start: $("start"), end: $("end"), duration: $("duration"), save: $("save"), del: $("del"), formMsg: $("formMsg"),
     listTitle: $("listTitle"), summary: $("summary"), list: $("list"), empty: $("empty"),
     sheetTitle: $("sheetTitle"), sheetFacts: $("sheetFacts"), paper: $("paper"), pdf: $("pdf"), pdfHint: $("pdfHint"),
     importFold: $("importFold"), notes: $("notes"), parse: $("parse"), results: $("results"), apply: $("apply"),
@@ -585,7 +609,7 @@
     loaded: false,
     mode: "starting", // starting | ready | unavailable
     view: { y: now.getFullYear(), m0: now.getMonth() },
-    form: { date: todayIso(), start: "", end: "", existing: false, dirty: false },
+    form: { date: todayIso(), vacation: false, start: "", end: "", existing: false, dirty: false },
     importItems: [],
   };
   let store = null;
@@ -620,7 +644,8 @@
   function setEntries(list) {
     const map = new Map();
     for (const [id, v] of list) {
-      if (isIsoDate(id) && v && isTime(v.beginn) && isTime(v.ende) && toMin(v.ende) > toMin(v.beginn)) map.set(id, { beginn: v.beginn, ende: v.ende });
+      const e = isIsoDate(id) ? cleanEntry(v) : null;
+      if (e) map.set(id, e);
     }
     state.entries = map;
     state.loaded = true;
@@ -640,7 +665,7 @@
 
   /* ---------- Formular ---------- */
   function suggestTimes(date) {
-    const keys = [...state.entries.keys()].sort();
+    const keys = [...state.entries.keys()].filter(k => !state.entries.get(k).urlaub).sort();
     const before = keys.filter(k => k < date);
     const lastKey = before.length ? before[before.length - 1] : keys[keys.length - 1];
     const last = lastKey ? state.entries.get(lastKey) : null;
@@ -661,11 +686,13 @@
     const f = state.form;
     f.date = date;
     const e = state.entries.get(date);
-    if (e) {
-      f.start = e.beginn; f.end = e.ende; f.existing = true;
+    f.existing = !!e;
+    f.vacation = !!(e && e.urlaub);
+    if (e && !e.urlaub) {
+      f.start = e.beginn; f.end = e.ende;
     } else {
       const s = suggestTimes(date);
-      f.start = s.start; f.end = s.end; f.existing = false;
+      f.start = s.start; f.end = s.end;
     }
     f.dirty = false;
     disarmDelete();
@@ -676,9 +703,19 @@
     renderForm();
   }
 
+  const formEntry = () => state.form.vacation ? { urlaub: true } : { beginn: state.form.start, ende: state.form.end };
+
+  function setKind(vacation) {
+    if (state.form.vacation === vacation) return;
+    state.form.vacation = vacation;
+    state.form.dirty = true;
+    renderForm();
+  }
+
   function formProblem() {
     const f = state.form;
     if (!isIsoDate(f.date)) return "Bitte ein Datum wählen.";
+    if (f.vacation) return "";
     if (!isTime(f.start) || !isTime(f.end)) return "Bitte Beginn und Ende eintragen.";
     if (toMin(f.end) <= toMin(f.start)) return "Das Ende muss nach dem Beginn liegen.";
     return "";
@@ -692,13 +729,17 @@
   function renderForm() {
     const f = state.form;
     el.dateText.textContent = isIsoDate(f.date) ? longDate(f.date) : "Datum wählen";
-    el.entryTitle.textContent = f.existing ? "Schicht bearbeiten" : "Schicht eintragen";
+    el.entryTitle.textContent = `${f.vacation ? "Urlaub" : "Schicht"} ${f.existing ? "bearbeiten" : "eintragen"}`;
+    el.kindWork.setAttribute("aria-pressed", String(!f.vacation));
+    el.kindVac.setAttribute("aria-pressed", String(f.vacation));
+    el.times.classList.toggle("vacation", f.vacation);
+    for (const row of el.times.querySelectorAll(".time")) row.hidden = f.vacation;
     el.today.setAttribute("aria-pressed", String(f.date === todayIso()));
     el.yesterday.setAttribute("aria-pressed", String(f.date === addDays(todayIso(), -1)));
     el.del.hidden = !f.existing || !writable();
     el.save.textContent = f.existing ? "Änderung speichern" : "Speichern";
     const problem = formProblem();
-    el.duration.textContent = problem ? "–" : hoursLabel(toMin(f.end) - toMin(f.start));
+    el.duration.textContent = problem ? "–" : hoursLabel(durMin(formEntry()));
     el.save.disabled = !!problem || !writable();
     if (problem && f.dirty && isTime(f.start) && isTime(f.end)) setFormMsg(problem, true);
     else if (el.formMsg.classList.contains("err") && !problem) setFormMsg("");
@@ -719,16 +760,17 @@
     const problem = formProblem();
     if (problem) { setFormMsg(problem, true); return; }
     if (!writable() || !store) return;
-    const { date, start, end } = state.form;
+    const { date } = state.form;
+    const entry = formEntry();
     el.save.disabled = true;
     try {
-      await store.saveEntry(date, start, end);
+      await store.saveEntry(date, entry);
       state.form.existing = true;
       state.form.dirty = false;
       const dt = dateOf(date);
       state.view = { y: dt.getFullYear(), m0: dt.getMonth() };
       setFormMsg("");
-      toast(`Gespeichert: ${shortDate(date)}, ${start}–${end}`);
+      toast(`Gespeichert: ${shortDate(date)}, ${timeText(entry)}`);
       renderAll();
     } catch (err) {
       setFormMsg(writeErrorText(err), true);
@@ -781,7 +823,7 @@
     if (items.length) {
       const b = document.createElement("b");
       b.textContent = `${fmtHours(total)} Std.`;
-      el.summary.append(`${shiftsLabel(items.length)} · `, b);
+      el.summary.append(`${countLabel(items)} · `, b);
     }
     el.list.replaceChildren(...items.map(([date, e]) => {
       const li = document.createElement("li");
@@ -790,8 +832,8 @@
       btn.className = "row";
       btn.dataset.date = date;
       btn.setAttribute("aria-current", String(date === state.form.date));
-      btn.setAttribute("aria-label", `${longDate(date)}, ${e.beginn} bis ${e.ende}, ${hoursLabel(durMin(e))}. Bearbeiten`);
-      for (const [cls, text] of [["d", shortDate(date)], ["t", `${e.beginn} – ${e.ende}`], ["h", fmtHours(durMin(e))]]) {
+      btn.setAttribute("aria-label", `${longDate(date)}, ${e.urlaub ? "Urlaub" : `${e.beginn} bis ${e.ende}`}, ${hoursLabel(durMin(e))}. Bearbeiten`);
+      for (const [cls, text] of [["d", shortDate(date)], ["t", timeText(e)], ["h", fmtHours(durMin(e))]]) {
         const span = document.createElement("span");
         span.className = cls;
         span.textContent = text;
@@ -801,7 +843,7 @@
       return li;
     }));
     el.empty.hidden = items.length > 0;
-    el.empty.textContent = !state.loaded ? "Lade deine Einträge …" : `Noch keine Schicht im ${MONTHS[m0]} eingetragen.`;
+    el.empty.textContent = !state.loaded ? "Lade deine Einträge …" : `Noch nichts im ${MONTHS[m0]} eingetragen.`;
   }
 
   function renderSheet() {
@@ -812,7 +854,7 @@
     const items = monthItems(y, m0);
     const total = items.reduce((sum, [, e]) => sum + durMin(e), 0);
     el.sheetTitle.textContent = `Zettel für ${MONTHS[m0]} ${y}`;
-    el.sheetFacts.textContent = items.length ? `${shiftsLabel(items.length)}, ${fmtHours(total)} Std.` : "noch ohne Einträge";
+    el.sheetFacts.textContent = items.length ? `${countLabel(items)}, ${fmtHours(total)} Std.` : "noch ohne Einträge";
     if (!el.pdf.disabled) el.pdf.textContent = preparedPdf && preparedPdf.key === `${y}-${m0}` ? "PDF teilen" : `PDF für ${MONTHS[m0]} erstellen`;
   }
 
@@ -892,8 +934,8 @@
 
   async function exportCsv() {
     const rows = [...state.entries.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([date, e]) =>
-      [dotDate(date), WEEKDAYS[dateOf(date).getDay()], e.beginn, e.ende, fmtHours(durMin(e))].join(";"));
-    const csv = "﻿" + ["Datum;Wochentag;Beginn;Ende;Stunden", ...rows].join("\r\n") + "\r\n";
+      [dotDate(date), WEEKDAYS[dateOf(date).getDay()], e.urlaub ? "Urlaub" : e.beginn, e.urlaub ? "" : e.ende, fmtHours(durMin(e))].join(";"));
+    const csv = "\uFEFF" + ["Datum;Wochentag;Beginn;Ende;Stunden", ...rows].join("\r\n") + "\r\n";
     try {
       await offerFile(`Stundenzettel Sicherung ${todayIso()}.csv`, csv, "text/csv");
       if (store) await store.saveSettings({ letzteSicherung: todayIso() });
@@ -909,9 +951,10 @@
     let text = "";
     try { text = await file.text(); } catch (err) { toast("Die Datei konnte nicht gelesen werden."); return; }
     el.restore.value = "";
-    const lines = text.replace(/^﻿/, "").split(/\r?\n/).map(line => {
+    const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).map(line => {
       const parts = line.split(";").map(s => s.trim());
       if (parts.length >= 4 && /^\d{1,2}\.\d{1,2}\.\d{4}$/.test(parts[0]) && isTime(parts[2]) && isTime(parts[3])) return `${parts[0]} ${parts[2]}-${parts[3]}`;
+      if (parts.length >= 3 && /^\d{1,2}\.\d{1,2}\.\d{4}$/.test(parts[0]) && /^urlaub$/i.test(parts[2])) return `${parts[0]} Urlaub`;
       return /^datum;/i.test(line.trim()) ? "" : line.trim();
     }).filter(Boolean);
     el.notes.value = lines.join("\n");
@@ -933,7 +976,8 @@
       const dm = /(\d{1,2})\.(\d{1,2})\.?(\d{4}|\d{2}(?![\d:.]))?/.exec(s);
       if (!dm) { items.push({ line, ok: false, msg: "Kein Datum erkannt" }); continue; }
       const tm = /(\d{1,2})(?:[:.](\d{2}))?\s*-\s*(\d{1,2})(?:[:.](\d{2}))?/.exec(s.slice(dm.index + dm[0].length));
-      if (!tm) { items.push({ line, ok: false, msg: "Keine Uhrzeit erkannt" }); continue; }
+      const vacation = /\burlaub\b/i.test(s);
+      if (!tm && !vacation) { items.push({ line, ok: false, msg: "Keine Uhrzeit erkannt" }); continue; }
       const day = +dm[1], month = +dm[2];
       let year = dm[3] ? +dm[3] : null;
       if (year !== null && year < 100) year += 2000;
@@ -943,12 +987,16 @@
       }
       const dt = new Date(year, month - 1, day);
       if (month < 1 || month > 12 || dt.getMonth() !== month - 1 || dt.getDate() !== day) { items.push({ line, ok: false, msg: "Datum gibt es nicht" }); continue; }
-      const sh = +tm[1], sm = tm[2] ? +tm[2] : 0, eh = +tm[3], em = tm[4] ? +tm[4] : 0;
-      if (sh > 23 || eh > 23 || sm > 59 || em > 59) { items.push({ line, ok: false, msg: "Uhrzeit ungültig" }); continue; }
-      const start = fromMin(sh * 60 + sm), end = fromMin(eh * 60 + em);
-      if (toMin(end) <= toMin(start)) { items.push({ line, ok: false, msg: "Ende liegt vor dem Beginn" }); continue; }
+      let entry = { urlaub: true };
+      if (!vacation) {
+        const sh = +tm[1], sm = tm[2] ? +tm[2] : 0, eh = +tm[3], em = tm[4] ? +tm[4] : 0;
+        if (sh > 23 || eh > 23 || sm > 59 || em > 59) { items.push({ line, ok: false, msg: "Uhrzeit ungültig" }); continue; }
+        const start = fromMin(sh * 60 + sm), end = fromMin(eh * 60 + em);
+        if (toMin(end) <= toMin(start)) { items.push({ line, ok: false, msg: "Ende liegt vor dem Beginn" }); continue; }
+        entry = { beginn: start, ende: end };
+      }
       const date = isoOf(dt);
-      const item = { line, ok: true, date, start, end };
+      const item = { line, ok: true, date, entry };
       const earlier = byDate.get(date);
       if (earlier) { earlier.ok = false; earlier.msg = "Doppelt, die spätere Zeile zählt"; }
       byDate.set(date, item);
@@ -961,7 +1009,7 @@
     for (const it of state.importItems) {
       if (!it.ok) continue;
       const ex = state.entries.get(it.date);
-      it.status = !ex ? "new" : (ex.beginn === it.start && ex.ende === it.end ? "same" : "chg");
+      it.status = !ex ? "new" : (sameEntry(ex, it.entry) ? "same" : "chg");
       it.prev = ex;
     }
     renderImport();
@@ -987,8 +1035,8 @@
         const year = dateOf(it.date).getFullYear();
         li.className = { new: "is-new", chg: "is-chg", same: "is-same" }[it.status];
         ico.textContent = { new: "+", chg: "↻", same: "=" }[it.status];
-        main.textContent = `${shortDate(it.date)}${year !== thisYear ? year : ""}  ${it.start} – ${it.end}  (${fmtHours(toMin(it.end) - toMin(it.start))} Std.)`;
-        sub.textContent = it.status === "new" ? "neu" : it.status === "same" ? "schon gespeichert" : `ersetzt ${it.prev.beginn} – ${it.prev.ende}`;
+        main.textContent = `${shortDate(it.date)}${year !== thisYear ? year : ""}  ${timeText(it.entry)}  (${fmtHours(durMin(it.entry))} Std.)`;
+        sub.textContent = it.status === "new" ? "neu" : it.status === "same" ? "schon gespeichert" : `ersetzt ${timeText(it.prev)}`;
       }
       main.append(sub);
       li.append(ico, main);
@@ -1018,7 +1066,7 @@
     let done = 0;
     try {
       for (const it of todo) {
-        await store.saveEntry(it.date, it.start, it.end);
+        await store.saveEntry(it.date, it.entry);
         done++;
       }
       toast(done === 1 ? "1 Eintrag übernommen." : `${done} Einträge übernommen.`);
@@ -1072,6 +1120,8 @@
     });
   }
   document.querySelectorAll(".step").forEach(btn => btn.addEventListener("click", () => stepTime(btn.dataset.field, Number(btn.dataset.delta))));
+  el.kindWork.addEventListener("click", () => setKind(false));
+  el.kindVac.addEventListener("click", () => setKind(true));
   el.save.addEventListener("click", save);
   el.del.addEventListener("click", removeEntry);
   el.list.addEventListener("click", ev => {

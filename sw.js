@@ -1,6 +1,6 @@
 // Offline-Speicher für den Stundenzettel.
 // Bei jeder neuen Version der App VERSION hochzählen, dann lädt das iPhone alles neu.
-const VERSION = "stundenzettel-v1";
+const VERSION = "stundenzettel-v2";
 const APP_FILES = [
   "./",
   "./index.html",
